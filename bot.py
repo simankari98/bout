@@ -121,7 +121,10 @@ def send(chat, text, keypad=None, inline=None):
         payload["chat_keypad_type"] = "New"
     if inline:
         payload["inline_keypad"] = inline
-    return api("sendMessage", payload)
+    res = api("sendMessage", payload)
+    if res.get("status") != "OK":
+        print("SEND FAIL:", res, flush=True)
+    return res
 
 
 def notify_admins(text, inline=None):
@@ -485,6 +488,7 @@ def handle_message(chat, text, msg):
 
 
 def handle_update(upd):
+    print("UPDATE:", json.dumps(upd, ensure_ascii=False)[:1200], flush=True)
     t = upd.get("type")
     if t == "NewMessage":
         msg = upd.get("new_message") or {}
