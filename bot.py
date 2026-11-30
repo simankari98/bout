@@ -15,6 +15,7 @@ import requests
 # ================= ⚙️ تنظیمات =================
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DB_FILE = os.environ.get("DB_FILE", "animal_rush_db.json")
+ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "")  # رمز فعال‌سازی ادمین با دستور /admin <رمز>
 API_URL = f"https://botapi.rubika.ir/v3/{BOT_TOKEN}"
 
 CARD_NUMBER = "6063731288471262"
@@ -403,7 +404,7 @@ def handle_state(chat, st, text):
 
 
 def handle_admin(chat, text):
-    if text in ("/start", "start", CANCEL):
+    if text in ("/start", "start", "/panel", CANCEL):
         DB["admin_state"] = None
         save()
         return send(chat, ADMIN_TEXT, ADMIN_MENU)
@@ -478,10 +479,14 @@ def handle_callback(chat, button_id):
 
 # ================= 🚦 مسیردهی =================
 def handle_message(chat, text, msg):
-    if not DB["admins"]:
-        DB["admins"].append(chat)
-        save()
-        return send(chat, "👑 شما *ادمین اصلی* ربات شدید.", ADMIN_MENU)
+    if text.startswith("/admin"):
+        parts = text.split(maxsplit=1)
+        if ADMIN_SECRET and len(parts) == 2 and parts[1].strip() == ADMIN_SECRET:
+            if chat not in DB["admins"]:
+                DB["admins"].append(chat)
+                save()
+            return send(chat, "👑 دسترسی ادمین فعال شد.", ADMIN_MENU)
+        return send(chat, "⛔ دسترسی ندارید.") if not is_admin(chat) else send(chat, ADMIN_TEXT, ADMIN_MENU)
     if is_admin(chat):
         return handle_admin(chat, text)
     return handle_user(chat, text, msg)
