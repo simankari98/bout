@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-🦁 ربات رسمی Animal Rush — با کتابخانه rubka
+🦁 ربات رسمی Animal Rush — با API رسمی روبیکا (botapi.rubika.ir) بدون کتابخانه
 تنظیمات از متغیرهای محیطی (Railway Variables) خوانده می‌شوند.
 """
 
@@ -8,14 +8,16 @@ import json
 import os
 import re
 import threading
+import time
 
-import rubka
+import requests
 
-# ================= ⚙️ تنظیمات (از Variables) =================
+# ================= ⚙️ تنظیمات =================
 BOT_TOKEN = os.environ["BOT_TOKEN"]
-# ادمین: اولین کاربری که ربات را اجرا (/start) کند، ادمین می‌شود و در دیتابیس ذخیره می‌شود.
 DB_FILE = os.environ.get("DB_FILE", "animal_rush_db.json")
 GAME_LINK = os.environ.get("GAME_LINK", "https://your-game-link")
+API_URL = f"https://botapi.rubika.ir/v3/{BOT_TOKEN}"
+
 CARD_NUMBER = "6063731288471262"
 CARD_OWNER = "واسع میکائیلی"
 LICENSE_PRICE = 75  # تومان
@@ -44,16 +46,13 @@ def load_db():
         with open(DB_FILE, encoding="utf-8") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
-        return {"users": {}, "admin": None}
+        return {}
 
 
 DB = load_db()
 DB.setdefault("users", {})
 DB.setdefault("admin", None)
-
-
-def admin_id():
-    return DB.get("admin")
+DB.setdefault("offset", None)
 
 
 def save():
@@ -69,7 +68,45 @@ def user(chat_id):
     })
 
 
-# ================= ⌨️ کیبورد و ارسال =================
+def admin_id():
+    return DB.get("admin")
+
+
+# ================= 🌐 ارتباط با API رسمی روبیکا =================
+session = requests.Session()
+
+
+def api(method, data=None, timeout=60):
+    """فراخوانی متد API رسمی: POST به botapi.rubika.ir/v3/<token>/<method> با بدنه JSON."""
+    for attempt in range(1, 4):
+        try:
+            r = session.post(f"{API_URL}/{method}", json=data or {}, timeout=timeout)
+            r.raise_for_status()
+            return r.json()
+        except (requests.RequestException, ValueError) as e:
+            print(f"[{method}] تلاش {attempt} ناموفق: {e}", flush=True)
+            time.sleep(2)
+    return {}
+
+
+def clean(text):
+    # متن‌ها بدون مارک‌داون ارسال می‌شوند
+    return text.replace("*", "").replace("`", "")
+
+
+def send(chat_id, text, kb=None):
+    payload = {"chat_id": str(chat_id), "text": clean(text), "disable_notification": False}
+    if kb:
+        payload["chat_keypad"] = kb
+        payload["chat_keypad_type"] = "New"
+    return api("sendMessage", payload)
+
+
+def notify_admin(text):
+    if admin_id():
+        send(admin_id(), text)
+
+
 def keypad(rows):
     return {
         "rows": [
@@ -93,17 +130,6 @@ MAIN_MENU = keypad([
 BACK_KB = keypad([[BACK]])
 COIN_KB = keypad([[name] for name in COIN_PACKAGES] + [[BACK]])
 
-bot = rubka.Robot(BOT_TOKEN, timeout=60, retries=5, retry_delay=3)
-
-
-def send(chat_id, text, kb=None):
-    bot.send_message(chat_id, text, chat_keypad=kb)
-
-
-def notify_admin(text):
-    if admin_id():
-        send(admin_id(), text)
-
 
 def to_fa(n):
     return str(n).translate(FA_DIGITS)
@@ -113,17 +139,22 @@ def clean_digits(text):
     return text.translate(EN_DIGITS).strip()
 
 
-def has_file(message):
-    return bool(getattr(message, "file", None)) or \
-        getattr(message, "type", "") in ("Image", "File", "Video")
+def has_file(msg):
+    return any(k in msg for k in ("file_inline", "file")) or \
+        any(isinstance(v, dict) and "file_id" in v for v in msg.values())
 
 
-def forward_receipt_to_admin(message, caption):
+def forward_receipt_to_admin(chat, message_id, caption):
     notify_admin(caption)
-    try:
-        message.forward(admin_id())  # عکس رسید برای ادمین
-    except Exception:
-        notify_admin("⚠️ ارسال خودکار عکس رسید ناموفق بود؛ با کاربر هماهنگ کنید.")
+    if admin_id() and message_id:
+        res = api("forwardMessage", {
+            "from_chat_id": str(chat),
+            "message_id": str(message_id),
+            "to_chat_id": str(admin_id()),
+            "disable_notification": False,
+        })
+        if not res or res.get("status") != "OK":
+            notify_admin("⚠️ ارسال خودکار عکس رسید ناموفق بود؛ با کاربر هماهنگ کنید.")
 
 
 # ================= 🧾 متن‌ها =================
@@ -167,13 +198,19 @@ def account_text(u):
     )
 
 
-# ================= 🤖 پیام‌های کاربران =================
-@bot.on_message()
-def on_message(_, message):
-    chat = str(message.chat_id)
-    text = (getattr(message, "text", None) or "").strip()
+ADMIN_HELP = (
+    "🛠 *پنل ادمین*\n"
+    "/ok <chat_id>  ← تأیید آخرین سفارش\n"
+    "/no <chat_id>  ← رد سفارش\n"
+    "/reply <chat_id> <متن>  ← پاسخ به بازخورد"
+)
 
-    # اولین کسی که ربات را اجرا کند، ادمین می‌شود؛ بقیه فقط کاربر عادی هستند.
+
+# ================= 🤖 پردازش پیام‌ها =================
+def handle_message(chat, text, msg):
+    message_id = msg.get("message_id")
+
+    # اولین کسی که ربات را اجرا کند، ادمین می‌شود؛ بقیه کاربر عادی هستند.
     if admin_id() is None:
         DB["admin"] = chat
         save()
@@ -184,7 +221,6 @@ def on_message(_, message):
 
     u = user(chat)
 
-    # --- ورود / شروع ---
     if text in ("/start", "start"):
         if not u["game_id"]:
             u["state"] = "await_id"
@@ -200,15 +236,14 @@ def on_message(_, message):
             return send(chat, BAD_ID)
         u["game_id"], u["state"] = gid, "idle"
         save()
-        notify_admin(f"🟢 *ورود کاربر*\n👤 چت: `{chat}`\n🎮 شناسه بازی: {gid}")
+        notify_admin(f"🟢 ورود کاربر\n👤 چت: {chat}\n🎮 شناسه بازی: {gid}")
         return send(chat, "✅ ورود موفق! خوش آمدید 🎉", MAIN_MENU)
 
     if not u["game_id"]:
         return send(chat, "⛔ ابتدا با /start شناسه‌ی بازی خود را وارد کنید.")
 
-    # --- خروج از شناسه ---
     if text == "🚪 خروج از شناسه":
-        notify_admin(f"🔴 *خروج کاربر*\n👤 چت: `{chat}`\n🎮 شناسه بازی: {u['game_id']}")
+        notify_admin(f"🔴 خروج کاربر\n👤 چت: {chat}\n🎮 شناسه بازی: {u['game_id']}")
         u.update(game_id=None, state="await_id")
         save()
         return send(chat, "👋 از شناسه خارج شدید.\nبرای ورود دوباره، شناسه‌ی بازی را ارسال کنید.")
@@ -218,14 +253,13 @@ def on_message(_, message):
         save()
         return send(chat, MENU_TEXT, MAIN_MENU)
 
-    # --- منتظر رسید ---
     if u["state"] == "await_receipt":
-        if not has_file(message):
+        if not has_file(msg):
             return send(chat, "📸 لطفاً *عکس رسید* را ارسال کنید.", BACK_KB)
         order = u["order"]
         forward_receipt_to_admin(
-            message,
-            f"🧾 *رسید جدید*\n👤 چت کاربر: `{chat}`\n🎮 شناسه بازی: {u['game_id']}\n"
+            chat, message_id,
+            f"🧾 رسید جدید\n👤 چت کاربر: {chat}\n🎮 شناسه بازی: {u['game_id']}\n"
             f"📦 نوع: {order['title']}\n💰 مبلغ: {to_fa(order['price'])} تومان\n\n"
             f"تأیید: /ok {chat}\nرد: /no {chat}",
         )
@@ -233,13 +267,12 @@ def on_message(_, message):
         save()
         return send(chat, "✅ رسید دریافت شد.\nپس از تأیید ادمین، نتیجه برایتان ارسال می‌شود 🙏", MAIN_MENU)
 
-    # --- منتظر پیام بازخورد ---
     if u["state"].startswith("feedback:"):
         kind = u["state"].split(":", 1)[1]
         if not text:
             return send(chat, "✍️ لطفاً متن خود را به صورت نوشتاری ارسال کنید.", BACK_KB)
         notify_admin(
-            f"📬 *{FEEDBACK[kind]}*\n👤 چت: `{chat}`\n🎮 شناسه بازی: {u['game_id']}\n"
+            f"📬 {FEEDBACK[kind]}\n👤 چت: {chat}\n🎮 شناسه بازی: {u['game_id']}\n"
             "━━━━━━━━━━━━━━━━\n"
             f"{text}\n━━━━━━━━━━━━━━━━\n"
             f"پاسخ: /reply {chat} متن پاسخ"
@@ -248,7 +281,6 @@ def on_message(_, message):
         save()
         return send(chat, "🙏 ممنون! پیام شما ثبت شد.", MAIN_MENU)
 
-    # --- منوی اصلی ---
     if text == "🎮 شروع بازی":
         return send(chat, f"🎮 بازی را از این لینک شروع کنید:\n{GAME_LINK}", MAIN_MENU)
 
@@ -282,19 +314,10 @@ def on_message(_, message):
     return send(chat, MENU_TEXT, MAIN_MENU)
 
 
-# ================= 🛠 دستورات ادمین =================
-ADMIN_HELP = (
-    "🛠 *پنل ادمین*\n"
-    "/ok <chat_id>  ← تأیید آخرین سفارش\n"
-    "/no <chat_id>  ← رد سفارش\n"
-    "/reply <chat_id> <متن>  ← پاسخ به بازخورد"
-)
-
-
 def handle_admin(text):
     parts = text.split(maxsplit=2)
     if not parts:
-        return notify_admin(ADMIN_HELP)
+        return send(admin_id(), ADMIN_HELP)
     cmd = parts[0]
 
     if cmd == "/ok" and len(parts) >= 2:
@@ -305,14 +328,14 @@ def handle_admin(text):
         order = u["order"]
         if order["type"] == "license":
             u["license"] = True
-            msg = "🎉 *مجوز شما فعال شد!*\nاز بازی لذت ببرید 🦁"
+            msg = "🎉 مجوز شما فعال شد!\nاز بازی لذت ببرید 🦁"
         else:
             u["coins"] += order["value"]
-            msg = f"🪙 *{to_fa(order['value'])} سکه* به حساب شما اضافه شد! 🎁"
+            msg = f"🪙 {to_fa(order['value'])} سکه به حساب شما اضافه شد! 🎁"
         u["order"] = None
         save()
         send(target, msg, MAIN_MENU)
-        return notify_admin(f"✅ سفارش {order['title']} برای `{target}` تأیید شد.")
+        return notify_admin(f"✅ سفارش {order['title']} برای {target} تأیید شد.")
 
     if cmd == "/no" and len(parts) >= 2:
         target = parts[1]
@@ -321,14 +344,46 @@ def handle_admin(text):
             u["order"] = None
             save()
         send(target, "❌ رسید شما تأیید نشد. در صورت اشتباه، با پشتیبانی تماس بگیرید.", MAIN_MENU)
-        return notify_admin(f"🚫 سفارش `{target}` رد شد.")
+        return notify_admin(f"🚫 سفارش {target} رد شد.")
 
     if cmd == "/reply" and len(parts) == 3:
-        send(parts[1], f"📩 *پاسخ پشتیبانی:*\n{parts[2]}", MAIN_MENU)
+        send(parts[1], f"📩 پاسخ پشتیبانی:\n{parts[2]}", MAIN_MENU)
         return notify_admin("✅ پاسخ ارسال شد.")
 
-    notify_admin(ADMIN_HELP)
+    send(admin_id(), ADMIN_HELP)
+
+
+def handle_update(upd):
+    if upd.get("type") != "NewMessage":
+        return
+    msg = upd.get("new_message") or {}
+    chat = str(upd.get("chat_id") or msg.get("sender_id") or "")
+    if not chat:
+        return
+    text = (msg.get("text") or "").strip()
+    handle_message(chat, text, msg)
+
+
+# ================= 🔁 حلقه دریافت پیام‌ها (getUpdates) =================
+def poll():
+    print("ربات شروع به کار کرد ✅", flush=True)
+    print("getMe:", api("getMe"), flush=True)
+    while True:
+        data = {"limit": 100}
+        if DB.get("offset"):
+            data["offset_id"] = DB["offset"]
+        res = api("getUpdates", data, timeout=70)
+        d = res.get("data") or {}
+        for upd in d.get("updates", []):
+            try:
+                handle_update(upd)
+            except Exception as e:
+                print(f"خطا در پردازش پیام: {e}", flush=True)
+        if d.get("next_offset_id"):
+            DB["offset"] = d["next_offset_id"]
+            save()
+        time.sleep(1)
 
 
 if __name__ == "__main__":
-    bot.run()
+    poll()
