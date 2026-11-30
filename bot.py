@@ -323,6 +323,7 @@ def list_orders(chat):
              f"🧾 رسید در انتظار\n👤 چت: {c}\n🎮 شناسه بازی: {o['game_id']}\n"
              f"📦 نوع: {o['title']}\n💰 مبلغ: {to_fa(o['price'])} تومان",
              inline=kb([[("✅ تأیید", f"ok:{c}"), ("❌ رد", f"no:{c}")]], resize=False))
+        send(chat, f"برای تأیید بنویسید: تأیید {c}\nبرای رد بنویسید: رد {c}")
 
 
 def list_feedback(chat):
@@ -335,6 +336,7 @@ def list_feedback(chat):
              "━━━━━━━━━━━━━━━━\n"
              f"{f['text']}",
              inline=kb([[("💬 پاسخ", f"rp:{f['id']}"), ("✔️ انجام شد", f"fd:{f['id']}")]], resize=False))
+        send(chat, f"برای پاسخ بنویسید: پاسخ {f['id']} متن_پاسخ\nبرای بستن بنویسید: بستن {f['id']}")
 
 
 def stats(chat):
@@ -402,6 +404,17 @@ def handle_state(chat, st, text):
 
 
 def handle_admin(chat, text):
+    parts = text.split(maxsplit=2)
+    if len(parts) >= 2 and parts[0] in ("تأیید", "رد"):
+        return handle_callback(chat, ("ok:" if parts[0] == "تأیید" else "no:") + parts[1])
+    if len(parts) == 3 and parts[0] == "پاسخ" and parts[1].isdigit():
+        fb = next((f for f in DB["feedback"] if str(f["id"]) == parts[1]), None)
+        if not fb:
+            return send(chat, "⚠️ این بازخورد پیدا نشد.", ADMIN_MENU)
+        return handle_state(chat, {"type": "reply", "fid": fb["id"], "chat": fb["chat"]}, parts[2])
+    if len(parts) == 2 and parts[0] == "بستن" and parts[1].isdigit():
+        return handle_callback(chat, "fd:" + parts[1])
+
     if text in ("/start", "start", "/panel", CANCEL):
         DB["admin_state"] = None
         save()
