@@ -93,7 +93,7 @@ MAIN_MENU = keypad([
 BACK_KB = keypad([[BACK]])
 COIN_KB = keypad([[name] for name in COIN_PACKAGES] + [[BACK]])
 
-bot = rubka.Robot(BOT_TOKEN)
+bot = rubka.Robot(BOT_TOKEN, timeout=60, retries=5, retry_delay=3)
 
 
 def send(chat_id, text, kb=None):
