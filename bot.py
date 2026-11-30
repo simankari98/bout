@@ -121,11 +121,10 @@ def keypad(rows):
 
 
 MAIN_MENU = keypad([
-    ["🎮 شروع بازی", "🔑 خرید مجوز"],
-    ["🪙 خرید سکه", "👤 حساب من"],
-    ["🐞 گزارش باگ", "💡 پیشنهاد"],
-    ["📢 انتقاد", "🎧 پشتیبانی"],
-    ["🚪 خروج از شناسه"],
+    ["🔑 خرید مجوز", "🪙 خرید سکه"],
+    ["👤 حساب من", "🐞 گزارش باگ"],
+    ["💡 پیشنهاد", "📢 انتقاد"],
+    ["🎧 پشتیبانی", "🚪 خروج از شناسه"],
 ])
 BACK_KB = keypad([[BACK]])
 COIN_KB = keypad([[name] for name in COIN_PACKAGES] + [[BACK]])
@@ -166,7 +165,7 @@ WELCOME = (
     "🔐 برای ورود، لطفاً *شناسه بازی* خود را ارسال کنید."
 )
 MENU_TEXT = "🎛 *منوی اصلی*\nیکی از گزینه‌های زیر را انتخاب کنید 👇"
-BAD_ID = "❌ شناسه نامعتبر است. فقط عدد وارد کنید (۴ تا ۲۰ رقم)."
+BAD_ID = "❌ شناسه نامعتبر است. شناسه‌ی بازی را (حروف انگلیسی، عدد، _ یا -) دقیق وارد کنید."
 FEEDBACK_PROMPT = {
     "bug": "🐞 *گزارش باگ*\nمشکل را با جزئیات بنویسید تا تیم فنی بررسی کند.",
     "suggest": "💡 *پیشنهاد*\nایده‌ی خود را برای بهتر شدن بازی بنویسید.",
@@ -232,7 +231,7 @@ def handle_message(chat, text, msg):
 
     if u["state"] == "await_id":
         gid = clean_digits(text)
-        if not re.fullmatch(r"\d{4,20}", gid):
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{3,40}", gid):
             return send(chat, BAD_ID)
         u["game_id"], u["state"] = gid, "idle"
         save()
@@ -280,9 +279,6 @@ def handle_message(chat, text, msg):
         u["state"] = "idle"
         save()
         return send(chat, "🙏 ممنون! پیام شما ثبت شد.", MAIN_MENU)
-
-    if text == "🎮 شروع بازی":
-        return send(chat, f"🎮 بازی را از این لینک شروع کنید:\n{GAME_LINK}", MAIN_MENU)
 
     if text == "🔑 خرید مجوز":
         if u["license"]:
@@ -368,6 +364,12 @@ def handle_update(upd):
 def poll():
     print("ربات شروع به کار کرد ✅", flush=True)
     print("getMe:", api("getMe"), flush=True)
+    if DB.get("offset") is None:
+        # پیام‌های قدیمیِ صف‌شده نادیده گرفته می‌شوند تا ادمین/کاربر اشتباهی ثبت نشود
+        d = (api("getUpdates", {"limit": 100}, timeout=70).get("data") or {})
+        if d.get("next_offset_id"):
+            DB["offset"] = d["next_offset_id"]
+            save()
     while True:
         data = {"limit": 100}
         if DB.get("offset"):
