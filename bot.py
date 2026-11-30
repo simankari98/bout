@@ -236,14 +236,12 @@ def handle_user(chat, text, msg):
             return send(chat, BAD_ID)
         u["game_id"], u["state"] = gid, "idle"
         save()
-        notify_admins(f"🟢 ورود کاربر\n👤 چت: {chat}\n🎮 شناسه بازی: {gid}")
         return send(chat, "✅ ورود موفق! خوش آمدید 🎉", MAIN_MENU)
 
     if not u["game_id"]:
         return send(chat, "⛔ ابتدا با /start شناسه‌ی بازی خود را وارد کنید.")
 
     if text == "🚪 خروج از شناسه":
-        notify_admins(f"🔴 خروج کاربر\n👤 چت: {chat}\n🎮 شناسه بازی: {u['game_id']}")
         u.update(game_id=None, state="await_id")
         save()
         return send(chat, "👋 از شناسه خارج شدید.\nبرای ورود دوباره، شناسه‌ی بازی را ارسال کنید.")
@@ -492,12 +490,18 @@ def handle_message(chat, text, msg):
     return handle_user(chat, text, msg)
 
 
+CALLBACK_PREFIXES = ("ok:", "no:", "rp:", "fd:")
+
+
 def handle_update(upd):
     print("UPDATE:", json.dumps(upd, ensure_ascii=False)[:1200], flush=True)
     t = upd.get("type")
     if t == "NewMessage":
         msg = upd.get("new_message") or {}
         chat = str(upd.get("chat_id") or msg.get("sender_id") or "")
+        btn = (msg.get("aux_data") or {}).get("button_id") or ""
+        if chat and btn.startswith(CALLBACK_PREFIXES):
+            return handle_callback(chat, btn)
         if chat:
             handle_message(chat, (msg.get("text") or "").strip(), msg)
     elif t == "ReceiveQuery":
