@@ -46,7 +46,12 @@ def load_db():
     try:
         with open(DB_FILE, encoding="utf-8") as f:
             return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError:
+        # فایل خراب را کنار می‌گذاریم تا اطلاعات از بین نرود
+        os.replace(DB_FILE, DB_FILE + ".broken")
+        print("دیتابیس خراب بود و به .broken منتقل شد", flush=True)
         return {}
 
 
@@ -63,9 +68,16 @@ if DB.get("admin") and not DB["admins"]:  # سازگاری با نسخه‌ی ق
 
 
 def save():
+    # ذخیره‌ی امن: اول در فایل موقت نوشته می‌شود و بعد جایگزین می‌شود.
+    # اگر دیسک پر باشد، فایل اصلی خراب نمی‌شود و ربات هم کرش نمی‌کند.
     with _lock:
-        with open(DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(DB, f, ensure_ascii=False, indent=2)
+        tmp = DB_FILE + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(DB, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, DB_FILE)
+        except OSError as e:
+            print("SAVE FAIL (دیسک پر است؟):", e, flush=True)
 
 
 def user(chat):
