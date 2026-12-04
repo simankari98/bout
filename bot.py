@@ -161,7 +161,7 @@ MAIN_MENU = kb([
     ["👤 حساب من", "🆔 شناسه من"],
     ["💡 پیشنهاد", "🐞 گزارش باگ"],
     ["📢 انتقاد", "🎧 پشتیبانی"],
-    ["🕵️ درخواست بازرسی"],
+    ["🕵️ درخواست بازرسی", "📧 ثبت ایمیل"],
     ["🚪 خروج از شناسه"],
 ])
 BACK_KB = kb([[BACK]])
@@ -226,7 +226,8 @@ def account_text(u):
         "━━━━━━━━━━━━━━━━\n"
         f"🎮 شناسه بازی: {u['game_id']}\n"
         f"🔑 مجوز: {lic}\n"
-        f"🪙 سکه: {to_fa(u['coins'])}"
+        f"🪙 سکه: {to_fa(u['coins'])}\n"
+        f"📧 ایمیل: {u.get('email') or '—'}"
     )
 
 
@@ -267,6 +268,21 @@ def handle_user(chat, text, msg):
         u["state"] = "idle"
         save()
         return send(chat, MENU_TEXT, MAIN_MENU)
+
+    if text == "📧 ثبت ایمیل":
+        u["state"] = "await_email"
+        save()
+        cur = u.get("email")
+        note = f"\n📌 ایمیل فعلی: {cur}" if cur else ""
+        return send(chat, "📧 *ثبت ایمیل*\nایمیل خود را ارسال کنید.\nمثال: name@example.com" + note, BACK_KB)
+
+    if u["state"] == "await_email":
+        email = clean_digits(text).strip()
+        if not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email):
+            return send(chat, "❌ ایمیل نامعتبر است. مثال: name@example.com", BACK_KB)
+        u["email"], u["state"] = email, "idle"
+        save()
+        return send(chat, f"✅ ایمیل شما ثبت شد:\n{email}", MAIN_MENU)
 
     if u["state"] == "await_receipt":
         if not has_file(msg):
