@@ -17,6 +17,8 @@ import requests
 BOT_TOKEN = os.environ["BOT_TOKEN"]
 DB_FILE = os.environ.get("DB_FILE", "animal_rush_db.json")
 ADMIN_SECRET = os.environ.get("ADMIN_SECRET", "")  # رمز فعال‌سازی ادمین با دستور /admin <رمز>
+GAME_SERVER_URL = os.environ.get("GAME_SERVER_URL", "")  # مثلاً https://ipoo.merikogames.ir
+BOT_EMAIL_KEY = os.environ.get("BOT_EMAIL_KEY", "")  # باید با BOT_EMAIL_KEY سرور بازی یکی باشد
 API_URL = f"https://botapi.rubika.ir/v3/{BOT_TOKEN}"
 
 CARD_NUMBER = "6063731288471262"
@@ -175,6 +177,25 @@ ADMIN_MENU = kb([
 ])
 
 
+def sync_email_to_server(game_id, email):
+    """ارسال ایمیل به سرور بازی تا روی اکانت همان شناسه در دیتابیس سرور ذخیره شود."""
+    if not GAME_SERVER_URL or not BOT_EMAIL_KEY:
+        return False, "تنظیمات سرور بازی کامل نیست"
+    try:
+        r = requests.post(
+            GAME_SERVER_URL.rstrip("/") + "/bot/set_email/",
+            json={"game_id": game_id, "email": email},
+            headers={"X-Bot-Key": BOT_EMAIL_KEY},
+            timeout=15,
+        )
+        if r.status_code == 200:
+            return True, ""
+        return False, f"کد {r.status_code}"
+    except requests.RequestException as exc:
+        print("EMAIL SYNC FAIL:", repr(exc), flush=True)
+        return False, "اتصال برقرار نشد"
+
+
 def to_fa(n):
     return str(n).translate(FA_DIGITS)
 
@@ -282,7 +303,10 @@ def handle_user(chat, text, msg):
             return send(chat, "❌ ایمیل نامعتبر است. مثال: name@example.com", BACK_KB)
         u["email"], u["state"] = email, "idle"
         save()
-        return send(chat, f"✅ ایمیل شما ثبت شد:\n{email}", MAIN_MENU)
+        ok, why = sync_email_to_server(u["game_id"], email)
+        if ok:
+            return send(chat, f"✅ ایمیل شما ثبت شد:\n{email}", MAIN_MENU)
+        return send(chat, f"⚠️ ایمیل روی ربات ذخیره شد، ولی در سرور بازی ثبت نشد ({why}).\nلطفاً بعداً دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.", MAIN_MENU)
 
     if u["state"] == "await_receipt":
         if not has_file(msg):
