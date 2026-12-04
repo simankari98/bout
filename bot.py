@@ -196,6 +196,20 @@ def sync_email_to_server(game_id, email):
         return False, "اتصال برقرار نشد"
 
 
+def ask_emails_once():
+    """یک‌بار برای کاربرهای قدیمی‌ای که شناسه‌ی بازی دارن و ایمیل ندارن، درخواست ثبت ایمیل می‌فرسته."""
+    if DB.get("email_prompt_done"):
+        return
+    targets = [c for c, u in DB["users"].items()
+               if u.get("game_id") and not u.get("email") and not is_admin(c)]
+    print(f"EMAIL PROMPT to {len(targets)} users", flush=True)
+    for c in targets:
+        send(c, "📧 *ثبت ایمیل*\nبرای حفظ و بازیابی حساب بازی، لطفاً ایمیل خود را از دکمه‌ی «📧 ثبت ایمیل» در منو ثبت کنید.", MAIN_MENU)
+        time.sleep(0.3)
+    DB["email_prompt_done"] = True
+    save()
+
+
 def to_fa(n):
     return str(n).translate(FA_DIGITS)
 
@@ -654,6 +668,7 @@ def handle_update(upd):
 def poll():
     print("ربات شروع به کار کرد ✅", flush=True)
     print("getMe:", api("getMe"), flush=True)
+    ask_emails_once()
     if DB.get("offset") is None:
         d = (api("getUpdates", {"limit": 100}, timeout=70).get("data") or {})
         if d.get("next_offset_id"):
