@@ -164,6 +164,7 @@ MAIN_MENU = kb([
     ["💡 پیشنهاد", "🐞 گزارش باگ"],
     ["📢 انتقاد", "🎧 پشتیبانی"],
     ["🕵️ درخواست بازرسی", "📧 ثبت ایمیل"],
+    ["🔁 تغییر شناسه"],
     ["🚪 خروج از شناسه"],
 ])
 BACK_KB = kb([[BACK]])
@@ -303,6 +304,44 @@ def handle_user(chat, text, msg):
         u["state"] = "idle"
         save()
         return send(chat, MENU_TEXT, MAIN_MENU)
+
+    if text == "🔁 تغییر شناسه":
+        u["state"] = "change_id"
+        save()
+        return send(chat, "🔁 *تغییر شناسه*\nشناسه‌ی بازی جدید خود را ارسال کنید.\nمجوز، سکه، خریدها و ایمیل به شناسه‌ی جدید منتقل می‌شود.", BACK_KB)
+
+    if u["state"] == "change_id":
+        new = clean_digits(text)
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{3,40}", new):
+            return send(chat, BAD_ID, BACK_KB)
+        if new == u["game_id"]:
+            return send(chat, "⚠️ این همان شناسه‌ی فعلی شماست.", BACK_KB)
+        if any(c != chat and o.get("game_id") == new for c, o in DB["users"].items()):
+            return send(chat, "❌ این شناسه قبلاً به حساب دیگری در ربات وصل شده است.", BACK_KB)
+        u["state"] = f"change_email:{new}"
+        save()
+        return send(chat, "📧 ایمیل این حساب را ارسال کنید.\nاگر ایمیل ندارید یا همان ایمیل قبلی را می‌خواهید، فقط «-» بفرستید.", BACK_KB)
+
+    if u["state"].startswith("change_email:"):
+        new = u["state"].split(":", 1)[1]
+        email = clean_digits(text).strip()
+        if email != "-" and not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email):
+            return send(chat, "❌ ایمیل نامعتبر است. مثال: name@example.com یا «-»", BACK_KB)
+        old = u["game_id"]
+        u["game_id"], u["state"] = new, "idle"
+        if email != "-":
+            u["email"] = email
+        u.setdefault("history", []).append({
+            "title": f"تغییر شناسه از {old} به {new}", "price": 0,
+            "time": time.strftime("%Y-%m-%d %H:%M"),
+        })
+        save()
+        notify_admins(f"🔁 تغییر شناسه\n👤 چت: {chat}\nاز: {old}\nبه: {new}\n📧 ایمیل: {u.get('email') or '—'}")
+        sync_note = ""
+        if u.get("email"):
+            ok, why = sync_email_to_server(new, u["email"])
+            sync_note = "\n📧 ایمیل روی سرور بازی ثبت شد." if ok else f"\n⚠️ ایمیل روی سرور بازی ثبت نشد ({why})."
+        return send(chat, "✅ شناسه‌ی شما تغییر کرد و مجوز، سکه، خریدها و ایمیل روی ربات به حساب جدید منتقل شد." + sync_note, MAIN_MENU)
 
     if text == "📧 ثبت ایمیل":
         u["state"] = "await_email"
